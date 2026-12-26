@@ -153,18 +153,18 @@ export type CapabilityReport = {
 	[string]: boolean,
 }
 
-const env = (getgenv and getgenv()) or _G
+local env = (getgenv and getgenv()) or _G
 
 ----------------------------------------------------------------
 -- Internal State
 ----------------------------------------------------------------
 
-const internalCache: { [string]: any } = {}
-const publicCache: { [string]: any } = {}
-const logHistory: { string } = {}
+local internalCache: { [string]: any } = {}
+local publicCache: { [string]: any } = {}
+local logHistory: { string } = {}
 
-const Internal = {}
-const ScriptAPI = {}
+local Internal = {}
+local ScriptAPI = {}
 
 ----------------------------------------------------------------
 -- Configuration
@@ -173,7 +173,7 @@ const ScriptAPI = {}
 Internal.DEFAULT_CONFIG = table.freeze({
 	SEND_LOGS_TO_CONSOLE = true,
 	SEND_LOGS_TO_FILE = false,
-	-- Retained for compatibility. This library does not disconnect Roblox's global log listeners.
+	-- Permanently disables or disconnects listeners on LogService.MessageOut and ScriptContext.Error.
 	DISABLED_CONSOLE_LOG_DETECTIONS = false,
 	LOG_FILE_PATH = "ScriptAPI/Logs.txt",
 	MAX_MEMORY_LOGS = 500,
@@ -182,16 +182,16 @@ Internal.DEFAULT_CONFIG = table.freeze({
 ScriptAPI.Config = table.freeze(table.clone(Internal.DEFAULT_CONFIG)) :: CONFIG
 
 function Internal.normalizeConfig(source: any): CONFIG
-	const result: CONFIG = table.clone(ScriptAPI.Config)
+	local result: CONFIG = table.clone(ScriptAPI.Config)
 
 	if type(source) ~= "table" then
 		return result
 	end
 
-	const resultMap = result :: { [string]: unknown }
+	local resultMap = result :: { [string]: unknown }
 
 	for key, defaultValue in pairs(Internal.DEFAULT_CONFIG) do
-		const candidate = source[key]
+		local candidate = source[key]
 
 		if type(candidate) == type(defaultValue) then
 			if key == "LOG_FILE_PATH" and candidate == "" then
@@ -210,9 +210,32 @@ function Internal.normalizeConfig(source: any): CONFIG
 end
 
 function ScriptAPI.SetConfig(newConfig: PartialConfig?): CONFIG
-	const normalized = Internal.normalizeConfig(newConfig)
+	local normalized = Internal.normalizeConfig(newConfig)
 
 	ScriptAPI.Config = table.freeze(normalized)
+
+	if ScriptAPI.Config.DISABLED_CONSOLE_LOG_DETECTIONS then
+		local disableMethod = Internal.DisableConsoleLogDetections
+
+		if type(disableMethod) == "function" then
+			local callSuccess, success, disabledCount, totalCount = pcall(disableMethod)
+
+			if callSuccess then
+				ScriptAPI.ConsoleLogDetectionResult = table.freeze({
+					Success = success == true,
+					Disabled = disabledCount or 0,
+					Total = totalCount or 0,
+				})
+			else
+				ScriptAPI.ConsoleLogDetectionResult = table.freeze({
+					Success = false,
+					Disabled = 0,
+					Total = 0,
+					Error = tostring(success),
+				})
+			end
+		end
+	end
 
 	return ScriptAPI.Config
 end
@@ -285,7 +308,7 @@ function Internal.CacheMethod(key: string, method: any): boolean
 end
 
 function Internal.GetCachedMethod(key: string): ((...any) -> ...any)?
-	const cached = internalCache[key]
+	local cached = internalCache[key]
 
 	if type(cached) == "function" then
 		return cached
@@ -489,13 +512,13 @@ function ScriptAPI.GetMethod(methodName: ExecutorMethods): any
 		return nil
 	end
 
-	const cached = Internal.GetCachedMethod(methodName)
+	local cached = Internal.GetCachedMethod(methodName)
 
 	if cached ~= nil then
 		return cached
 	end
 
-	const resolved = Internal.resolveEnvPath(env, methodName)
+	local resolved = Internal.resolveEnvPath(env, methodName)
 
 	if type(resolved) == "function" then
 		Internal.CacheMethod(methodName, resolved)
@@ -510,7 +533,7 @@ end
 ----------------------------------------------------------------
 
 function Internal.stringify(value: any): string
-	const success, result = pcall(function()
+	local success, result = pcall(function()
 		return tostring(value)
 	end)
 
@@ -522,7 +545,7 @@ function Internal.stringify(value: any): string
 end
 
 function Internal.getLogTimestamp(): string
-	const success, result = pcall(function(): string
+	local success, result = pcall(function(): string
 		return DateTime.now():FormatLocalTime("YYYY-MM-DD HH:mm:ss", "en-us")
 	end)
 
@@ -534,18 +557,18 @@ function Internal.getLogTimestamp(): string
 end
 
 function Internal.ensureLogDirectory(filePath: string): boolean
-	const parentPath = string.match(filePath, "^(.*)/[^/]+$")
+	local parentPath = string.match(filePath, "^(.*)/[^/]+$")
 
 	if parentPath == nil or parentPath == "" then
 		return true
 	end
 
-	const makeFolder = ScriptAPI.GetMethod("makefolder")
+	local makeFolder = ScriptAPI.GetMethod("makefolder")
 	if makeFolder == nil then
 		return false
 	end
 
-	const isFolder = ScriptAPI.GetMethod("isfolder")
+	local isFolder = ScriptAPI.GetMethod("isfolder")
 	local currentPath = ""
 
 	for segment in string.gmatch(parentPath, "[^/]+") do
@@ -563,14 +586,14 @@ function Internal.ensureLogDirectory(filePath: string): boolean
 		end
 
 		if not folderExists then
-			const createSuccess = pcall(makeFolder, currentPath)
+			local createSuccess = pcall(makeFolder, currentPath)
 
 			if not createSuccess then
 				if isFolder == nil then
 					return false
 				end
 
-				const recheckSuccess, result = pcall(isFolder, currentPath)
+				local recheckSuccess, result = pcall(isFolder, currentPath)
 				if not recheckSuccess or result ~= true then
 					return false
 				end
@@ -582,7 +605,7 @@ function Internal.ensureLogDirectory(filePath: string): boolean
 end
 
 function Internal.writeLogToFile(line: string): boolean
-	const filePath = ScriptAPI.Config.LOG_FILE_PATH
+	local filePath = ScriptAPI.Config.LOG_FILE_PATH
 
 	if type(filePath) ~= "string" or filePath == "" then
 		return false
@@ -592,39 +615,39 @@ function Internal.writeLogToFile(line: string): boolean
 		return false
 	end
 
-	const writeFile = ScriptAPI.GetMethod("writefile")
+	local writeFile = ScriptAPI.GetMethod("writefile")
 	if writeFile == nil then
 		return false
 	end
 
-	const appendFile = ScriptAPI.GetMethod("appendfile")
-	const isFile = ScriptAPI.GetMethod("isfile")
-	const readFile = ScriptAPI.GetMethod("readfile")
+	local appendFile = ScriptAPI.GetMethod("appendfile")
+	local isFile = ScriptAPI.GetMethod("isfile")
+	local readFile = ScriptAPI.GetMethod("readfile")
 
 	local fileExists = false
 	local existingContent: string? = nil
 
 	if isFile ~= nil then
-		const checkSuccess, result = pcall(isFile, filePath)
+		local checkSuccess, result = pcall(isFile, filePath)
 		fileExists = checkSuccess and result == true
 	elseif readFile ~= nil then
-		const readSuccess, result = pcall(readFile, filePath)
+		local readSuccess, result = pcall(readFile, filePath)
 		if readSuccess and type(result) == "string" then
 			fileExists = true
 			existingContent = result
 		end
 	end
 
-	const lineWithNewline = line .. "\n"
+	local lineWithNewline = line .. "\n"
 
 	if fileExists then
 		if appendFile ~= nil then
-			const appendSuccess = pcall(appendFile, filePath, lineWithNewline)
+			local appendSuccess = pcall(appendFile, filePath, lineWithNewline)
 			return appendSuccess
 		end
 
 		if existingContent == nil and readFile ~= nil then
-			const readSuccess, result = pcall(readFile, filePath)
+			local readSuccess, result = pcall(readFile, filePath)
 			if readSuccess and type(result) == "string" then
 				existingContent = result
 			end
@@ -634,31 +657,31 @@ function Internal.writeLogToFile(line: string): boolean
 			return false
 		end
 
-		const writeSuccess = pcall(writeFile, filePath, existingContent .. lineWithNewline)
+		local writeSuccess = pcall(writeFile, filePath, existingContent .. lineWithNewline)
 		return writeSuccess
 	end
 
 	-- Some executors support appendfile without isfile/readfile, and may
 	-- create the file automatically. Try it before falling back to writefile.
 	if isFile == nil and readFile == nil and appendFile ~= nil then
-		const appendSuccess = pcall(appendFile, filePath, lineWithNewline)
+		local appendSuccess = pcall(appendFile, filePath, lineWithNewline)
 		if appendSuccess then
 			return true
 		end
 	end
 
-	const writeSuccess = pcall(writeFile, filePath, lineWithNewline)
+	local writeSuccess = pcall(writeFile, filePath, lineWithNewline)
 	return writeSuccess
 end
 
 function ScriptAPI.Log(message: any, level: LogLevel?): boolean
-	const logLevel: LogLevel = level or "INFO"
-	const messageText = Internal.stringify(message)
-	const formattedLog = string.format("[%s] [ScriptAPI] [%s] %s", Internal.getLogTimestamp(), logLevel, messageText)
+	local logLevel: LogLevel = level or "INFO"
+	local messageText = Internal.stringify(message)
+	local formattedLog = string.format("[%s] [ScriptAPI] [%s] %s", Internal.getLogTimestamp(), logLevel, messageText)
 
 	table.insert(logHistory, formattedLog)
 
-	const maximumLogs = math.max(1, math.floor(ScriptAPI.Config.MAX_MEMORY_LOGS))
+	local maximumLogs = math.max(1, math.floor(ScriptAPI.Config.MAX_MEMORY_LOGS))
 	while #logHistory > maximumLogs do
 		table.remove(logHistory, 1)
 	end
@@ -700,7 +723,7 @@ function ScriptAPI.Error(message: any): boolean
 end
 
 function ScriptAPI.GetLogs(): { string }
-	const copy: { string } = table.create(#logHistory)
+	local copy: { string } = table.create(#logHistory)
 
 	for index, entry in ipairs(logHistory) do
 		copy[index] = entry
@@ -720,16 +743,16 @@ function ScriptAPI.ClearLogs(deleteFile: boolean?): boolean
 		return true
 	end
 
-	const filePath = ScriptAPI.Config.LOG_FILE_PATH
-	const isFile = ScriptAPI.GetMethod("isfile")
-	const deleteFileMethod = ScriptAPI.GetMethod("delfile")
+	local filePath = ScriptAPI.Config.LOG_FILE_PATH
+	local isFile = ScriptAPI.GetMethod("isfile")
+	local deleteFileMethod = ScriptAPI.GetMethod("delfile")
 
 	if deleteFileMethod == nil then
 		return false
 	end
 
 	if isFile ~= nil then
-		const checkSuccess, exists = pcall(isFile, filePath)
+		local checkSuccess, exists = pcall(isFile, filePath)
 		if not checkSuccess then
 			return false
 		end
@@ -739,7 +762,7 @@ function ScriptAPI.ClearLogs(deleteFile: boolean?): boolean
 		end
 	end
 
-	const deleteSuccess = pcall(deleteFileMethod, filePath)
+	local deleteSuccess = pcall(deleteFileMethod, filePath)
 	return deleteSuccess
 end
 
@@ -747,14 +770,15 @@ end
 -- Signal Library
 ----------------------------------------------------------------
 
-const SIGNAL_LIBRARY_URL = "https://raw.githubusercontent.com/Sleitnick/RbxUtil/refs/heads/main/modules/signal/init.luau"
+local SIGNAL_LIBRARY_URL =
+	"https://raw.githubusercontent.com/Sleitnick/RbxUtil/refs/heads/main/modules/signal/init.luau"
 
 function Internal.isSignalLibrary(candidate: any): boolean
 	if type(candidate) ~= "table" then
 		return false
 	end
 
-	const success, newMethod, wrapMethod, isMethod = pcall(function()
+	local success, newMethod, wrapMethod, isMethod = pcall(function()
 		return candidate.new, candidate.Wrap, candidate.Is
 	end)
 
@@ -762,14 +786,14 @@ function Internal.isSignalLibrary(candidate: any): boolean
 end
 
 function Internal.fetchSignalSource(url: string): (string?, string?)
-	const gameObject = game :: any
+	local gameObject = game :: any
 	local httpGetError = "game:HttpGet is unavailable"
-	const httpGetSuccess, httpGetMethod = pcall(function()
+	local httpGetSuccess, httpGetMethod = pcall(function()
 		return gameObject.HttpGet
 	end)
 
 	if httpGetSuccess and type(httpGetMethod) == "function" then
-		const fetchSuccess, response = pcall(httpGetMethod, gameObject, url)
+		local fetchSuccess, response = pcall(httpGetMethod, gameObject, url)
 
 		if fetchSuccess and type(response) == "string" and response ~= "" then
 			return response, nil
@@ -778,9 +802,9 @@ function Internal.fetchSignalSource(url: string): (string?, string?)
 		httpGetError = if fetchSuccess then "game:HttpGet returned an empty or invalid response" else tostring(response)
 	end
 
-	const requestMethod = ScriptAPI.GetMethod("request")
+	local requestMethod = ScriptAPI.GetMethod("request")
 	if requestMethod ~= nil then
-		const requestSuccess, response = pcall(requestMethod, {
+		local requestSuccess, response = pcall(requestMethod, {
 			Url = url,
 			Method = "GET",
 		})
@@ -806,14 +830,14 @@ end
 function Internal.loadSignalLibrary(): (any, string?)
 	local existingSignal: any = nil
 
-	const envSuccess, envSignal = pcall(function()
+	local envSuccess, envSignal = pcall(function()
 		return env.Signal
 	end)
 
 	if envSuccess and Internal.isSignalLibrary(envSignal) then
 		existingSignal = envSignal
 	else
-		const globalSuccess, globalSignal = pcall(function()
+		local globalSuccess, globalSignal = pcall(function()
 			return _G.Signal
 		end)
 
@@ -826,17 +850,17 @@ function Internal.loadSignalLibrary(): (any, string?)
 		return existingSignal, nil
 	end
 
-	const loadStringMethod = ScriptAPI.GetMethod("loadstring")
+	local loadStringMethod = ScriptAPI.GetMethod("loadstring")
 	if loadStringMethod == nil then
 		return nil, "The executor does not provide loadstring"
 	end
 
-	const source, fetchError = Internal.fetchSignalSource(SIGNAL_LIBRARY_URL)
+	local source, fetchError = Internal.fetchSignalSource(SIGNAL_LIBRARY_URL)
 	if source == nil then
 		return nil, fetchError
 	end
 
-	const compileSuccess, compiledChunk, compileError = pcall(loadStringMethod, source)
+	local compileSuccess, compiledChunk, compileError = pcall(loadStringMethod, source)
 	if not compileSuccess then
 		return nil, "Signal source compilation failed: " .. tostring(compiledChunk)
 	end
@@ -845,7 +869,7 @@ function Internal.loadSignalLibrary(): (any, string?)
 		return nil, "loadstring did not return a function: " .. tostring(compileError)
 	end
 
-	const executionSuccess, signalLibrary = pcall(compiledChunk)
+	local executionSuccess, signalLibrary = pcall(compiledChunk)
 	if not executionSuccess then
 		return nil, "Signal library initialization failed: " .. tostring(signalLibrary)
 	end
@@ -857,7 +881,7 @@ function Internal.loadSignalLibrary(): (any, string?)
 	return signalLibrary, nil
 end
 
-const signalLibrary, signalLoadError = Internal.loadSignalLibrary()
+local signalLibrary, signalLoadError = Internal.loadSignalLibrary()
 ScriptAPI.Signal = signalLibrary
 ScriptAPI.SignalLoadError = signalLoadError
 
@@ -866,11 +890,11 @@ if signalLibrary == nil then
 end
 
 function ScriptAPI.ExecutorHas(methodName: ExecutorMethods): boolean
-	const resolved = Internal.resolveEnvPath(env, methodName)
+	local resolved = Internal.resolveEnvPath(env, methodName)
 
 	-- These entries represent API containers rather than callable methods.
 	if methodName == "Drawing" or methodName == "WebSocket" then
-		const resolvedType = typeof(resolved)
+		local resolvedType = typeof(resolved)
 		return resolvedType == "table" or resolvedType == "userdata"
 	end
 
@@ -878,7 +902,7 @@ function ScriptAPI.ExecutorHas(methodName: ExecutorMethods): boolean
 end
 
 function ScriptAPI.GetCapabilities(): CapabilityReport
-	const report: CapabilityReport = {}
+	local report: CapabilityReport = {}
 
 	for _, methodName in ipairs(executorMethods) do
 		report[methodName] = ScriptAPI.ExecutorHas(methodName :: ExecutorMethods)
@@ -902,8 +926,8 @@ function ScriptAPI.GetCapabilitySummary(): (number, number)
 end
 
 function ScriptAPI.GetMissingCapabilities(): { string }
-	const missing: { string } = {}
-	const capabilities = ScriptAPI.GetCapabilities()
+	local missing: { string } = {}
+	local capabilities = ScriptAPI.GetCapabilities()
 
 	for methodName, supported in pairs(capabilities) do
 		if not supported then
@@ -920,7 +944,7 @@ end
 ----------------------------------------------------------------
 
 function ScriptAPI.IdentifyExecutor(): (string?, string?)
-	const identify = ScriptAPI.GetMethod("identifyexecutor")
+	local identify = ScriptAPI.GetMethod("identifyexecutor")
 
 	if identify == nil then
 		return nil, nil
@@ -948,11 +972,103 @@ end
 ----------------------------------------------------------------
 
 do
-	const getConnections = Internal.resolveEnvPath(env, "getconnections")
+	local getConnections = Internal.resolveEnvPath(env, "getconnections")
 
 	if type(getConnections) == "function" then
 		Internal.CacheMethod("getconnections", getConnections)
 	end
+end
+
+function Internal.getConnectionInactiveState(connection: any): boolean?
+	local enabledSuccess, enabled = pcall(function()
+		return connection.Enabled
+	end)
+
+	if enabledSuccess and type(enabled) == "boolean" then
+		return not enabled
+	end
+
+	local connectedSuccess, connected = pcall(function()
+		return connection.Connected
+	end)
+
+	if connectedSuccess and type(connected) == "boolean" then
+		return not connected
+	end
+
+	return nil
+end
+
+function Internal.tryDisableConnection(connection: any): boolean
+	if connection == nil then
+		return false
+	end
+
+	local connectionType = typeof(connection)
+	if connectionType ~= "RBXScriptConnection" and type(connection) ~= "table" and type(connection) ~= "userdata" then
+		return false
+	end
+
+	-- Prefer the executor's Disable method when it is available.
+	local methodNames = { "Disable", "disable" }
+
+	for _, methodName in ipairs(methodNames) do
+		local methodSuccess, method = pcall(function()
+			return connection[methodName]
+		end)
+
+		if methodSuccess and type(method) == "function" then
+			local callSuccess = pcall(method, connection)
+
+			if not callSuccess then
+				callSuccess = pcall(method)
+			end
+
+			if callSuccess then
+				local inactive = Internal.getConnectionInactiveState(connection)
+
+				if inactive ~= false then
+					return true
+				end
+			end
+		end
+	end
+
+	-- Some connection wrappers expose Enabled but not a Disable method.
+	local enabledSuccess, enabled = pcall(function()
+		return connection.Enabled
+	end)
+
+	if enabledSuccess and enabled == true then
+		local setSuccess = pcall(function()
+			connection.Enabled = false
+		end)
+
+		if setSuccess and Internal.getConnectionInactiveState(connection) == true then
+			return true
+		end
+	end
+
+	-- RBXScriptConnection objects generally expose Disconnect instead of Disable.
+	-- This is a permanent fallback, but still prevents the callback from running.
+	local disconnectSuccess, disconnectMethod = pcall(function()
+		return connection.Disconnect
+	end)
+
+	if disconnectSuccess and type(disconnectMethod) == "function" then
+		local callSuccess = pcall(disconnectMethod, connection)
+
+		if not callSuccess then
+			callSuccess = pcall(disconnectMethod)
+		end
+
+		if callSuccess then
+			local inactive = Internal.getConnectionInactiveState(connection)
+			return inactive ~= false
+		end
+	end
+
+	return false
 end
 
 function ScriptAPI.DisableConnections(signal: RBXScriptSignal): (boolean, number, number)
@@ -970,7 +1086,7 @@ function ScriptAPI.DisableConnections(signal: RBXScriptSignal): (boolean, number
 		return false, 0, 0
 	end
 
-	const success, connections = pcall(getConnectionsFn, signal)
+	local success, connections = pcall(getConnectionsFn, signal)
 
 	if not success or type(connections) ~= "table" then
 		return false, 0, 0
@@ -986,28 +1102,60 @@ function ScriptAPI.DisableConnections(signal: RBXScriptSignal): (boolean, number
 
 		total += 1
 
-		const connectionType = typeof(connection)
-
-		if connectionType ~= "RBXScriptConnection" and connectionType ~= "table" and connectionType ~= "userdata" then
-			continue
-		end
-
-		const methodSuccess, disableMethod = pcall(function()
-			return connection.Disable
-		end)
-
-		if not methodSuccess or type(disableMethod) ~= "function" then
-			continue
-		end
-
-		const disableSuccess = pcall(disableMethod, connection)
-
-		if disableSuccess then
+		if Internal.tryDisableConnection(connection) then
 			disabledCount += 1
 		end
 	end
 
 	return disabledCount == total, disabledCount, total
+end
+
+function Internal.DisableConsoleLogDetections(): (boolean, number, number)
+	local targets = {
+		{ Service = "LogService", Signal = "MessageOut" },
+		{ Service = "ScriptContext", Signal = "Error" },
+	}
+
+	local allSucceeded = true
+	local resolvedSignals = 0
+	local disabledCount = 0
+	local totalConnections = 0
+
+	for _, target in ipairs(targets) do
+		local serviceSuccess, service = pcall(function()
+			return game:GetService(target.Service)
+		end)
+
+		if not serviceSuccess then
+			allSucceeded = false
+			continue
+		end
+
+		-- Allow dynamic property access on the service.
+		local serviceObject = service :: any
+
+		local signalSuccess, signal = pcall(function()
+			return serviceObject[target.Signal]
+		end)
+
+		if not signalSuccess or typeof(signal) ~= "RBXScriptSignal" then
+			allSucceeded = false
+			continue
+		end
+
+		resolvedSignals += 1
+
+		local disableSuccess, currentDisabled, currentTotal = ScriptAPI.DisableConnections(signal)
+
+		disabledCount += currentDisabled
+		totalConnections += currentTotal
+
+		if not disableSuccess then
+			allSucceeded = false
+		end
+	end
+
+	return allSucceeded and resolvedSignals == #targets, disabledCount, totalConnections
 end
 
 ----------------------------------------------------------------
